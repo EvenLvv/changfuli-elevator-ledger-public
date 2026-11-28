@@ -182,21 +182,28 @@ def _count_db_elevators(conn, *, active_only=False):
     return conn.execute('SELECT COUNT(*) FROM elevators').fetchone()[0]
 
 
+def _sqlite_file_uri(path, *, mode=None):
+    uri = Path(path).resolve().as_uri()
+    if mode:
+        uri += ('&' if '?' in uri else '?') + 'mode=' + mode
+    return uri
+
+
 def _inspect_staged_sqlite(source_db, stage_dir, output_db=None):
-    """Copy a SQLite DB (and optional WAL/SHM sidecars) into stage_dir and verify quick_check."""
+    """Take a transactionally consistent snapshot of source_db and verify quick_check.
+
+    The SQLite backup API is run against the live source in read-only mode so a
+    concurrent WAL checkpoint cannot drop already-committed records. Copying the
+    main database file and then its WAL/SHM sidecars is not a consistent snapshot.
+    """
     shutil.rmtree(stage_dir, ignore_errors=True)
     stage_dir.mkdir(parents=True, exist_ok=True)
-    staged_db = stage_dir / 'elevator.db'
-    shutil.copy2(source_db, staged_db)
-    for sidecar in ('elevator.db-wal', 'elevator.db-shm'):
-        sidecar_src = source_db.parent / sidecar
-        if _safe_legacy_entry(sidecar_src, directory=False):
-            shutil.copy2(sidecar_src, stage_dir / sidecar)
-    snapshot = output_db if output_db is not None else (stage_dir / 'snapshot.db')
+    snapshot = Path(output_db) if output_db is not None else (stage_dir / 'snapshot.db')
     snapshot.unlink(missing_ok=True)
-    with closing(sqlite3.connect(staged_db)) as source_conn, closing(sqlite3.connect(snapshot)) as target_conn:
+    with closing(sqlite3.connect(_sqlite_file_uri(source_db, mode='ro'), uri=True, timeout=30)) as source_conn, \
+            closing(sqlite3.connect(snapshot, timeout=30)) as target_conn:
         source_conn.backup(target_conn)
-    with closing(sqlite3.connect(snapshot.resolve().as_uri() + '?mode=ro', uri=True)) as check_conn:
+    with closing(sqlite3.connect(_sqlite_file_uri(snapshot, mode='ro'), uri=True)) as check_conn:
         if check_conn.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
             raise sqlite3.DatabaseError('database failed quick_check')
         total_elevators = _count_db_elevators(check_conn, active_only=False)

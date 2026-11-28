@@ -467,7 +467,46 @@ async def app(scope, receive, send):
         self.assertFalse((self.data / 'storage/photos/only-in-old.png').exists())
         self.assertTrue((legacy_root / 'storage/photos/only-in-old.png').is_file())
 
+    def test_legacy_migration_keeps_committed_wal_rows_if_source_checkpoints(self):
+        program_data = self.root / 'ProgramData'
+        legacy_root = program_data / launcher.LEGACY_APP_ID
+        (legacy_root / 'data').mkdir(parents=True)
+        source_db = legacy_root / 'data/elevator.db'
+        writer = sqlite3.connect(source_db)
+        self.addCleanup(writer.close)
+        writer.execute('PRAGMA journal_mode=WAL')
+        writer.execute('PRAGMA wal_autocheckpoint=0')
+        writer.executescript("""
+            CREATE TABLE elevators (id INTEGER PRIMARY KEY, name TEXT, deleted_at TEXT);
+            CREATE TABLE events (id INTEGER PRIMARY KEY, elevator_id INTEGER, note TEXT);
+            INSERT INTO elevators(id, name) VALUES (1, '1号电梯');
+        """)
+        writer.commit()
+        writer.execute("INSERT INTO events(id, elevator_id, note) VALUES (1, 1, 'committed-in-wal')")
+        writer.commit()
+        wal_path = source_db.parent / 'elevator.db-wal'
+        self.assertTrue(wal_path.exists())
+        self.assertGreater(wal_path.stat().st_size, 0)
+
+        original_copy2 = shutil.copy2
+
+        def racing_copy2(src, dst, *args, **kwargs):
+            result = original_copy2(src, dst, *args, **kwargs)
+            if Path(src).resolve() == source_db.resolve():
+                writer.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            return result
+
+        with patch.object(launcher.shutil, 'copy2', racing_copy2):
+            self.assertTrue(launcher.migrate_legacy_data(self.data, program_data=program_data))
+
+        with closing(sqlite3.connect(self.data / 'data/elevator.db')) as conn:
+            self.assertEqual(conn.execute('SELECT name FROM elevators').fetchall(), [('1号电梯',)])
+            self.assertEqual(conn.execute('SELECT note FROM events').fetchall(), [('committed-in-wal',)])
+        with closing(sqlite3.connect(source_db)) as conn:
+            self.assertEqual(conn.execute('SELECT note FROM events').fetchall(), [('committed-in-wal',)])
+
     def test_first_launch_seed_imports_synthetic_fixture_with_no_login_operator(self):
+
         with isolated_app() as (client, paths):
             seeded = paths['DATA'].parent / 'seed/official-ledger.xlsx'
             seeded.parent.mkdir(parents=True, exist_ok=True)
