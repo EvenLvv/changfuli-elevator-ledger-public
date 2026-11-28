@@ -132,6 +132,7 @@ def stage_application(python_zip, wheelhouse, output_dir, version, seed_ledger=N
     wheels = selected_wheels(wheelhouse, locked_requirements(lock))
     for required in (
         'scripts/windows_launcher.py',
+        'scripts/windows_shortcuts.py',
         'frontend/dist/index.html',
         f'scripts/{APP_ICON_ICO}',
         f'scripts/{APP_ICON_PNG}',
@@ -159,7 +160,8 @@ def stage_application(python_zip, wheelhouse, output_dir, version, seed_ledger=N
             shutil.rmtree(runtime / 'Lib/site-packages' / name, ignore_errors=True)
         for source in sorted((ROOT / 'backend').glob('*.py')):
             copy_file(source, stage / 'backend' / source.name)
-        copy_file(ROOT / 'scripts/windows_launcher.py', stage / 'scripts/windows_launcher.py')
+        for script in ('windows_launcher.py', 'windows_shortcuts.py'):
+            copy_file(ROOT / 'scripts' / script, stage / 'scripts' / script)
         copy_tree(ROOT / 'frontend/dist', stage / 'frontend/dist')
         copy_file(ROOT / f'scripts/{APP_ICON_ICO}', stage / APP_ICON_ICO)
         copy_file(ROOT / f'scripts/{APP_ICON_PNG}', stage / APP_ICON_PNG)

@@ -100,6 +100,7 @@ class WindowsInstallerTest(unittest.TestCase):
             'backend/__pycache__/leak.pyc': 'do not ship',
             'data/elevator.db': 'business data must never ship',
             'scripts/windows_launcher.py': 'pass\n',
+            'scripts/windows_shortcuts.py': 'pass\n',
             f'scripts/{builder.APP_ICON_ICO}': 'fake test ico',
             f'scripts/{builder.APP_ICON_PNG}': 'fake test png',
             'frontend/dist/index.html': '<html></html>',
@@ -137,6 +138,7 @@ class WindowsInstallerTest(unittest.TestCase):
             manifest = json.loads((stage / 'BUILD-MANIFEST.json').read_text())
             self.assertEqual(manifest['product'], 'ChangfuliElevatorDesktop')
             self.assertEqual(manifest['version'], '2.0.3')
+            self.assertIn('scripts/windows_shortcuts.py', manifest['files'])
             self.assertNotIn('seed/official-ledger.xlsx', manifest['files'])
             for name, digest in manifest['files'].items():
                 self.assertEqual(builder.sha256(stage / name), digest)
@@ -383,19 +385,13 @@ class WindowsInstallerTest(unittest.TestCase):
         self.assertIn('VIProductVersion "2.0.3.0"', script)
         install = script.split('Section "安装主程序" SEC_MAIN', 1)[1].split('SectionEnd', 1)[0]
         uninstall = script.split('Section "Uninstall"', 1)[1].split('SectionEnd', 1)[0]
-        before_create = install[:install.index('CreateShortcut ')]
-        product = '昌福里社区电梯管理系统'
-        for suffix in ('', ' 2.0'):
-            menu = rf'$SMPROGRAMS\{product}{suffix}'
-            paths = [rf'$DESKTOP\{product}{suffix}.lnk']
-            paths += [rf'{menu}\{action}{suffix}.lnk' for action in
-                      ('启动电梯管理系统', '停止电梯管理系统', '打开数据目录', '卸载电梯管理系统')]
-            for section in (before_create, uninstall):
-                remove_folder = section.index(f'RMDir "{menu}"')
-                for path in paths:
-                    self.assertIn(f'Delete "{path}"', section[:remove_folder])
-            if not suffix:
-                self.assertCountEqual(re.findall(r'^CreateShortcut "([^"]+)"', install, re.M), paths)
+        command = r'"$INSTDIR\scripts\windows_shortcuts.py"'
+        for section, operation in ((install, 'install'), (uninstall, 'uninstall')):
+            self.assertIn(f'{command} {operation} "$INSTDIR" "$DESKTOP" "$SMPROGRAMS"', section)
+            self.assertNotIn('CreateShortcut ', section)
+            self.assertNotRegex(section, r'(?:Delete|RMDir).*\$(?:DESKTOP|SMPROGRAMS)')
+        self.assertLess(install.index('WriteUninstaller'), install.index(command))
+        self.assertLess(uninstall.index(command), uninstall.index(r'RMDir /r "$INSTDIR\runtime"'))
 
     @unittest.skipUnless(shutil.which('makensis'), 'NSIS is not installed on this host')
     def test_nsis_compiles_and_has_narrow_data_safe_removal(self):
@@ -423,6 +419,7 @@ class WindowsInstallerTest(unittest.TestCase):
             'backend/__init__.py': '',
             'backend/main.py': 'VALUE = 1\n',
             'scripts/windows_launcher.py': 'pass\n',
+            'scripts/windows_shortcuts.py': 'pass\n',
             'frontend/dist/index.html': '<!doctype html><title>昌福里社区电梯管理系统</title>',
             'docs/WINDOWS_INSTALLER.md': 'install docs',
             'USER_GUIDE.md': 'user guide',

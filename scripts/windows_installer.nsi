@@ -54,7 +54,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "昌福里社区27区党群物业服
 !define MUI_CUSTOMFUNCTION_UNABORT un.InstallerAbort
 !define MUI_WELCOMEPAGE_TEXT "本向导将在本机安装“${APP_NAME}”（独立桌面版，保留 1.x 旧版程序和数据）。$\r$\n$\r$\n下一步可自行选择程序安装目录。台账数据库、现场照片、导出文稿、备份及 WebView2 缓存统一保存在当前登录用户的本地数据目录（%LOCALAPPDATA%\${APP_ID}），与程序目录分离，升级和卸载均保留业务资料。$\r$\n$\r$\n安装需要管理员授权，日常使用无需管理员权限。"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "请选择“${APP_NAME}”的程序安装文件夹。程序文件仅写入下方所选目录；台账数据库与附件资料会在用户启动应用时保存在 %LOCALAPPDATA%\${APP_ID}，不会写入程序目录。"
-!define MUI_FINISHPAGE_TEXT "“${APP_NAME}”已安装完成。$\r$\n$\r$\n请以日常使用的普通用户身份双击桌面“${APP_NAME}”，打开桌面窗口后即可直接进入免登录工作台。若本机存有 1.x 旧版台账，首次启动会在当前用户数据目录安全复制旧台账，且不改动旧版目录。$\r$\n$\r$\n关闭主机桌面窗口会停止服务（端口 8766）；局域网访问期间请保持窗口打开。打开数据目录、停止系统与卸载入口位于开始菜单“${MENU_NAME}”。"
+!define MUI_FINISHPAGE_TEXT "“${APP_NAME}”已安装完成。$\r$\n$\r$\n桌面快捷方式和开始菜单文件夹通常名为“${MENU_NAME}”。若同名入口已由 1.x 等其他程序使用，本版对应入口名为“${MENU_NAME}（独立桌面版）”。$\r$\n$\r$\n请以普通用户身份双击本版桌面入口，打开“${APP_NAME}”窗口后即可进入免登录工作台。首次启动会安全复制检测到的 1.x 旧台账。局域网访问期间请保持窗口打开，关闭窗口会停止 8766 服务。"
 !define MUI_UNCONFIRMPAGE_TEXT_TOP "卸载将停止本机正在运行的服务，并仅移除当前安装目录中的程序文件、快捷方式及 8766 防火墙规则。用户数据目录（%LOCALAPPDATA%\${APP_ID}）中的台账、附件、备份以及旧版 1.x 目录均会完整保留。"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -392,23 +392,14 @@ FunctionEnd
   Delete "$INSTDIR\${PNG_ICON_FILE}"
 !macroend
 
-!macro RemoveShortcuts SUFFIX
-  IfFileExists "$DESKTOP\${APP_NAME}${SUFFIX}.lnk" 0 +2
-  Delete "$DESKTOP\${APP_NAME}${SUFFIX}.lnk"
-  IfFileExists "$SMPROGRAMS\${MENU_NAME}${SUFFIX}\启动电梯管理系统${SUFFIX}.lnk" 0 +2
-  Delete "$SMPROGRAMS\${MENU_NAME}${SUFFIX}\启动电梯管理系统${SUFFIX}.lnk"
-  IfFileExists "$SMPROGRAMS\${MENU_NAME}${SUFFIX}\停止电梯管理系统${SUFFIX}.lnk" 0 +2
-  Delete "$SMPROGRAMS\${MENU_NAME}${SUFFIX}\停止电梯管理系统${SUFFIX}.lnk"
-  IfFileExists "$SMPROGRAMS\${MENU_NAME}${SUFFIX}\打开数据目录${SUFFIX}.lnk" 0 +2
-  Delete "$SMPROGRAMS\${MENU_NAME}${SUFFIX}\打开数据目录${SUFFIX}.lnk"
-  IfFileExists "$SMPROGRAMS\${MENU_NAME}${SUFFIX}\卸载电梯管理系统${SUFFIX}.lnk" 0 +2
-  Delete "$SMPROGRAMS\${MENU_NAME}${SUFFIX}\卸载电梯管理系统${SUFFIX}.lnk"
-  ${IfNot} ${Errors}
-    ${DirState} "$SMPROGRAMS\${MENU_NAME}${SUFFIX}" $0
-    ClearErrors
-    ${If} $0 == 0
-      RMDir "$SMPROGRAMS\${MENU_NAME}${SUFFIX}"
-    ${EndIf}
+!macro ManageShortcuts OPERATION
+  nsExec::ExecToStack '"$INSTDIR\runtime\python.exe" "$INSTDIR\scripts\windows_shortcuts.py" ${OPERATION} "$INSTDIR" "$DESKTOP" "$SMPROGRAMS" "${UNINSTALL_KEY}"'
+  Pop $0
+  Pop $1
+  ${If} $0 != "0"
+    MessageBox MB_OK|MB_ICONSTOP "无法安全更新快捷方式。请检查桌面和开始菜单的名称占用情况及写入权限后重试。$\r$\n$1" /SD IDOK
+    SetErrorLevel 4
+    Abort
   ${EndIf}
 !macroend
 
@@ -481,15 +472,7 @@ Section "安装主程序" SEC_MAIN
   ${EndIf}
 
   ClearErrors
-  !insertmacro RemoveShortcuts " 2.0"
-  !insertmacro RemoveShortcuts ""
   WriteUninstaller "$INSTDIR\Uninstall.exe"
-  CreateDirectory "$SMPROGRAMS\${MENU_NAME}"
-  CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\runtime\pythonw.exe" '$\"$INSTDIR\scripts\windows_launcher.py$\"' "$INSTDIR\${ICON_FILE}"
-  CreateShortcut "$SMPROGRAMS\${MENU_NAME}\启动电梯管理系统.lnk" "$INSTDIR\runtime\pythonw.exe" '$\"$INSTDIR\scripts\windows_launcher.py$\"' "$INSTDIR\${ICON_FILE}"
-  CreateShortcut "$SMPROGRAMS\${MENU_NAME}\停止电梯管理系统.lnk" "$INSTDIR\runtime\pythonw.exe" '$\"$INSTDIR\scripts\windows_launcher.py$\" --stop' "$INSTDIR\${ICON_FILE}"
-  CreateShortcut "$SMPROGRAMS\${MENU_NAME}\打开数据目录.lnk" "$INSTDIR\runtime\pythonw.exe" '$\"$INSTDIR\scripts\windows_launcher.py$\" --data-folder' "$INSTDIR\${ICON_FILE}"
-  CreateShortcut "$SMPROGRAMS\${MENU_NAME}\卸载电梯管理系统.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\${ICON_FILE}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "昌福里社区27区党群物业服务站"
@@ -506,6 +489,7 @@ Section "安装主程序" SEC_MAIN
     SetErrorLevel 4
     Abort
   ${EndIf}
+  !insertmacro ManageShortcuts install
   Call EndMaintenance
   ${If} $0 != "0"
     MessageBox MB_OK|MB_ICONSTOP "无法清除维护标记，程序暂时不能启动。请重新运行安装器修复。" /SD IDOK
@@ -539,14 +523,13 @@ FunctionEnd
 Section "Uninstall"
   Call un.BeginMaintenance
   Call un.StopInstalled
+  !insertmacro ManageShortcuts uninstall
   nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="${FIREWALL_RULE}"'
   Pop $0
   SetOutPath "$TEMP"
   ClearErrors
   !insertmacro RemoveProgramFiles
   Delete "$INSTDIR\${ICON_FILE}"
-  !insertmacro RemoveShortcuts " 2.0"
-  !insertmacro RemoveShortcuts ""
   ${If} ${Errors}
     MessageBox MB_OK|MB_ICONSTOP "部分程序文件无法删除，卸载未完成。请重启主机后重试。用户本地数据目录中的台账资料仍保留。" /SD IDOK
     SetErrorLevel 4
