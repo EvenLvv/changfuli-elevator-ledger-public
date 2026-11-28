@@ -505,7 +505,29 @@ async def app(scope, receive, send):
         with closing(sqlite3.connect(source_db)) as conn:
             self.assertEqual(conn.execute('SELECT note FROM events').fetchall(), [('committed-in-wal',)])
 
+    def test_all_users_stop_roots_use_registered_profiles_not_installer_account_parent(self):
+        system_profile = self.root / 'Windows/System32/config/systemprofile'
+        system_profile.mkdir(parents=True)
+        users_dir = self.root / 'Users'
+        alice_root = users_dir / 'Alice/AppData/Local' / launcher.APP_ID
+        alice_root.mkdir(parents=True)
+        (users_dir / 'Public').mkdir()
+        decoy = self.root / 'Windows/System32/config/Other/AppData/Local' / launcher.APP_ID
+        decoy.mkdir(parents=True)
+
+        with patch.dict(os.environ, {'USERPROFILE': str(system_profile)}, clear=False):
+            found = launcher._candidate_stop_roots(None, profile_dirs=[users_dir, alice_root])
+            ignored = launcher._candidate_stop_roots(None, profile_dirs=[])
+            with_current = launcher._candidate_stop_roots(self.data, profile_dirs=[users_dir])
+
+        self.assertEqual(found, [alice_root])
+        self.assertEqual(ignored, [])
+        self.assertEqual(with_current, [self.data, alice_root])
+        self.assertNotIn(decoy, found)
+        self.assertNotIn(decoy, with_current)
+
     def test_first_launch_seed_imports_synthetic_fixture_with_no_login_operator(self):
+
 
         with isolated_app() as (client, paths):
             seeded = paths['DATA'].parent / 'seed/official-ledger.xlsx'

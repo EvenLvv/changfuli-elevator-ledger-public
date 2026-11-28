@@ -505,21 +505,113 @@ def wait_existing(data_root, port, timeout=START_TIMEOUT):
     raise RuntimeError('现有电梯管理系统实例尚未就绪或无法验证，请查看日志；不会连接旧版或其他占用端口的服务。')
 
 
-def _candidate_stop_roots(data_root):
+def _get_windows_profiles_directory():
+    try:
+        func = ctypes.windll.userenv.GetProfilesDirectoryW
+        func.restype = wintypes.BOOL
+        func.argtypes = [wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    except (AttributeError, OSError):
+        return None
+    size = wintypes.DWORD(265)
+    buffer = ctypes.create_unicode_buffer(size.value)
+    if func(buffer, ctypes.byref(size)):
+        return buffer.value or None
+    if size.value > 1:
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if func(buffer, ctypes.byref(size)):
+            return buffer.value or None
+    return None
+
+
+def _windows_profile_image_paths():
+    try:
+        import winreg
+    except ImportError:
+        return []
+    access = winreg.KEY_READ
+    if hasattr(winreg, 'KEY_WOW64_64KEY'):
+        access |= winreg.KEY_WOW64_64KEY
+    paths = []
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList',
+            0,
+            access,
+        ) as key:
+            index = 0
+            while True:
+                try:
+                    sid = winreg.EnumKey(key, index)
+                except OSError:
+                    break
+                index += 1
+                try:
+                    with winreg.OpenKey(key, sid, 0, access) as subkey:
+                        value, _kind = winreg.QueryValueEx(subkey, 'ProfileImagePath')
+                except OSError:
+                    continue
+                if isinstance(value, str) and value.strip():
+                    paths.append(os.path.expandvars(value))
+    except OSError:
+        pass
+    return paths
+
+
+def _windows_profile_directories():
+    """Return registered profile locations without assuming they sit beside the current account."""
+    directories = []
+    seen = set()
+
+    def add(raw):
+        if not raw:
+            return
+        path = Path(raw)
+        if not path.is_absolute():
+            return
+        resolved = Path(os.path.abspath(path))
+        if resolved in seen or not _safe_legacy_entry(resolved, directory=True):
+            return
+        seen.add(resolved)
+        directories.append(resolved)
+
+    add(_get_windows_profiles_directory())
+    for image in _windows_profile_image_paths():
+        add(image)
+    public = os.environ.get('PUBLIC', '')
+    if public:
+        public_path = Path(public)
+        if public_path.is_absolute():
+            add(public_path.parent)
+    system_drive = os.environ.get('SystemDrive', '')
+    if system_drive:
+        add(Path(system_drive) / 'Users')
+    return directories
+
+
+def _candidate_stop_roots(data_root, *, profile_dirs=None):
     roots = []
-    if data_root is not None and data_root.is_dir():
-        roots.append(data_root)
-    if os.name == 'nt':
-        profile = Path(os.environ.get('USERPROFILE', ''))
-        users_dir = profile.parent if profile.is_absolute() else None
-        if users_dir and _safe_legacy_entry(users_dir, directory=True):
-            try:
-                for entry in sorted(users_dir.iterdir(), key=lambda p: p.name):
-                    candidate = entry / 'AppData' / 'Local' / APP_ID
-                    if candidate not in roots and _safe_legacy_entry(candidate, directory=True):
-                        roots.append(candidate)
-            except OSError:
-                pass
+    if data_root is not None and Path(data_root).is_dir():
+        roots.append(Path(data_root))
+    if profile_dirs is None:
+        if os.name != 'nt':
+            return roots
+        profile_dirs = _windows_profile_directories()
+    for directory in profile_dirs:
+        directory = Path(directory)
+        if not directory.is_absolute():
+            continue
+        direct = directory / 'AppData' / 'Local' / APP_ID
+        if direct not in roots and _safe_legacy_entry(direct, directory=True):
+            roots.append(direct)
+        try:
+            children = sorted(directory.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for entry in children:
+            candidate = entry / 'AppData' / 'Local' / APP_ID
+            if candidate not in roots and _safe_legacy_entry(candidate, directory=True):
+                roots.append(candidate)
     return roots
 
 
