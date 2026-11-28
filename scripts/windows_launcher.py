@@ -273,6 +273,8 @@ def migrate_legacy_data(data_root, program_data=None, *, local_app_data=None, ro
     chosen_root = None
     chosen_elevators = 0
     fallback_root = None
+    readable_candidates = 0
+    unreadable_candidates = 0
 
     try:
         for candidate_root in candidates:
@@ -280,10 +282,12 @@ def migrate_legacy_data(data_root, program_data=None, *, local_app_data=None, ro
             try:
                 _, active_elevators = _inspect_staged_sqlite(candidate_db, stage_dir, output_db=temp_db)
             except (OSError, sqlite3.Error):
+                unreadable_candidates += 1
                 logging.warning('检测到 1.x 数据目录 %s，但旧数据库无法安全复制，已跳过该候选目录。',
                                 candidate_root, exc_info=True)
                 temp_db.unlink(missing_ok=True)
                 continue
+            readable_candidates += 1
             if active_elevators > 0:
                 chosen_root = candidate_root
                 chosen_elevators = active_elevators
@@ -299,6 +303,8 @@ def migrate_legacy_data(data_root, program_data=None, *, local_app_data=None, ro
             chosen_root = fallback_root
             chosen_elevators = 0
         if chosen_root is None:
+            if readable_candidates == 0 and unreadable_candidates > 0:
+                raise RuntimeError('检测到 1.x 数据，但旧数据库无法安全复制。请关闭旧版程序或检查权限后重试；本次不会启动或生成新台账。')
             return False
 
         legacy_data_dir = chosen_root / 'data'
@@ -335,9 +341,9 @@ def migrate_legacy_data(data_root, program_data=None, *, local_app_data=None, ro
             for sidecar in ('data/elevator.db-wal', 'data/elevator.db-shm'):
                 checked_data_path(data_root, sidecar).unlink(missing_ok=True)
             temp_db.replace(new_db)
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as exc:
         logging.warning('自动迁移 1.x 数据失败，已保留原目录与当前状态。', exc_info=True)
-        return False
+        raise RuntimeError('自动迁移 1.x 数据失败，已保留原目录与当前状态。请排除问题后重试；本次不会启动或生成新台账，以免挡住以后的迁移。') from exc
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
         temp_db.unlink(missing_ok=True)

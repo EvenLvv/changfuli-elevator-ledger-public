@@ -397,7 +397,8 @@ async def app(scope, receive, send):
                     return original(path)
 
                 with patch.object(Path, method, deny_read), self.assertLogs(level='WARNING'):
-                    self.assertFalse(launcher.migrate_legacy_data(self.data, program_data))
+                    with self.assertRaisesRegex(RuntimeError, '自动迁移 1.x 数据失败'):
+                        launcher.migrate_legacy_data(self.data, program_data)
                 self.assertFalse(destination_db.exists())
                 self.assertFalse((self.data / launcher.MIGRATION_FILE).exists())
 
@@ -408,7 +409,42 @@ async def app(scope, receive, send):
         self.assertEqual(source_db.read_bytes(), original_db)
         self.assertEqual(photo.read_bytes(), b'legacy photo')
 
+    def test_failed_legacy_migration_stops_startup_before_seed(self):
+        program_data = self.root / 'ProgramData'
+        legacy = program_data / launcher.LEGACY_APP_ID
+        (legacy / 'data').mkdir(parents=True)
+        with closing(sqlite3.connect(legacy / 'data/elevator.db')) as conn:
+            conn.execute('CREATE TABLE elevators (id INTEGER PRIMARY KEY, name TEXT, deleted_at TEXT)')
+            conn.execute("INSERT INTO elevators(id, name) VALUES (1, '1号电梯')")
+            conn.commit()
+        seed = self.program / 'seed/official-ledger.xlsx'
+        seed.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(FIXTURE_LEDGER, seed)
+
+        with patch.object(launcher, '_copy_legacy_tree', side_effect=PermissionError('denied')), \
+                patch.object(launcher, 'open_operator_window') as window, \
+                patch.object(launcher, 'check_installation') as check, \
+                self.assertLogs(level='WARNING'):
+            with self.assertRaisesRegex(RuntimeError, '自动迁移 1.x 数据失败'):
+                launcher.run_server(self.program, self.data, program_data=program_data)
+            window.assert_not_called()
+            check.assert_not_called()
+        self.assertFalse((self.data / 'data/elevator.db').exists())
+        self.assertFalse((self.data / launcher.MIGRATION_FILE).exists())
+        self.assertFalse((self.data / launcher.STATE_FILE).exists())
+
+    def test_unreadable_legacy_databases_abort_instead_of_starting_empty(self):
+        program_data = self.root / 'ProgramData'
+        legacy = program_data / launcher.LEGACY_APP_ID
+        (legacy / 'data').mkdir(parents=True)
+        (legacy / 'data/elevator.db').write_bytes(b'not a sqlite database')
+        with self.assertLogs(level='WARNING'), self.assertRaisesRegex(RuntimeError, '旧数据库无法安全复制'):
+            launcher.migrate_legacy_data(self.data, program_data=program_data)
+        self.assertFalse((self.data / 'data/elevator.db').exists())
+        self.assertFalse((self.data / launcher.MIGRATION_FILE).exists())
+
     def test_legacy_v1_data_migration_copies_when_empty_preserves_old_and_never_overwrites(self):
+
         legacy_program_data = self.root / 'ProgramData'
         legacy_root = legacy_program_data / 'ChangfuliElevatorLedger'
         for folder in ('data', 'storage/photos', 'exports', 'backups', 'logs'):
